@@ -51,7 +51,7 @@ jobs:
           # Download independent artifacts together, but both must succeed before validation.
           gh run download "$SOURCE_RUN" --repo sgmrtspotter/mrt-dev-app --name verified-production-rc11 --dir release &
           CANDIDATE_PID=$!
-          curl --fail --silent --show-error --location --retry 2 https://github.com/dannyiswandyy/Mrt-app/releases/latest/download/mrt-tracker.apk -o /tmp/prior.apk &
+          curl --fail --silent --show-error --location --retry 2 "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/mrt-tracker.apk" -o /tmp/prior.apk &
           PRIOR_PID=$!
           wait "$CANDIDATE_PID"
           wait "$PRIOR_PID"
