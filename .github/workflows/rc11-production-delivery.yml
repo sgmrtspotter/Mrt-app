@@ -21,7 +21,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Require verified private production build
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Require verified private production build and preflight existing release
         env:
           GH_TOKEN: ${{ secrets.RC11_PRIVATE_READ_TOKEN }}
         run: |
@@ -32,12 +35,32 @@ jobs:
           [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           export SOURCE_SHA
-          # The authorized production hotfix is queued now; never publish until its build finishes successfully.
-          for attempt in $(seq 1 90); do
+          # The pages lock serializes public delivery with other pages workflows.
+          # Preflight the existing release and static migration tests during the
+          # private build wait, never download an unverified candidate artifact.
+          (
+            set -euo pipefail
+            curl --fail --silent --show-error --location --retry 2 "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/mrt-tracker.apk" -o /tmp/prior.apk
+            test -s /tmp/prior.apk
+            S="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+            AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
+            "$S" verify --print-certs /tmp/prior.apk > /tmp/prior-cert
+            "$AAPT" dump badging /tmp/prior.apk > /tmp/old-package
+          ) &
+          PRIOR_PID=$!
+          (
+            set -euo pipefail
+            node --test tools/web-migration.test.cjs
+          ) &
+          MIGRATION_PID=$!
+          trap 'kill "$PRIOR_PID" "$MIGRATION_PID" 2>/dev/null || true' EXIT
+          # Check exact source identity on every poll. Stop on a wrong request,
+          # not only after waiting for it to complete. Keep the bounded wait.
+          for attempt in $(seq 1 180); do
             gh api "repos/sgmrtspotter/mrt-dev-app/actions/runs/$SOURCE_RUN" > /tmp/source-run.json
-            STATUS=$(python3 -c 'import json;print(json.load(open("/tmp/source-run.json"))["status"])')
+            STATUS=$(python3 -c 'import json,os; j=json.load(open("/tmp/source-run.json")); assert j["head_sha"]==os.environ["SOURCE_SHA"] and j["head_branch"]=="production-rc11-candidate" and j["name"]=="Production RC11 release candidate"; print(j["status"])')
             [ "$STATUS" != completed ] || break
-            sleep 10
+            if [ "$attempt" -lt 180 ]; then sleep 5; fi
           done
           python3 - <<'PY'
           import json,os
@@ -48,13 +71,10 @@ jobs:
           open('/tmp/source-sha','w').write(j["head_sha"]+"\n")
           PY
           mkdir -p release
-          # Download independent artifacts together, but both must succeed before validation.
-          gh run download "$SOURCE_RUN" --repo sgmrtspotter/mrt-dev-app --name verified-production-rc11 --dir release &
-          CANDIDATE_PID=$!
-          curl --fail --silent --show-error --location --retry 2 "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/mrt-tracker.apk" -o /tmp/prior.apk &
-          PRIOR_PID=$!
-          wait "$CANDIDATE_PID"
+          gh run download "$SOURCE_RUN" --repo sgmrtspotter/mrt-dev-app --name verified-production-rc11 --dir release
           wait "$PRIOR_PID"
+          wait "$MIGRATION_PID"
+          trap - EXIT
           diff /tmp/source-sha release/source-commit
           (cd release && sha256sum --check --strict checksums.sha256)
           python3 tools/verify_distribution_assets.py release/mrt-tracker.apk release/web-rc11.tar.gz
@@ -65,11 +85,11 @@ jobs:
           test -s /tmp/prior.apk
           S="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
           AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
-          "$S" verify --print-certs /tmp/prior.apk > /tmp/prior-cert
+          test -s /tmp/prior-cert
+          test -s /tmp/old-package
           "$S" verify --print-certs release/mrt-tracker.apk > /tmp/new-cert
           diff <(grep 'certificate SHA-256 digest:' /tmp/prior-cert) <(grep 'certificate SHA-256 digest:' /tmp/new-cert)
           "$AAPT" dump badging release/mrt-tracker.apk > /tmp/new-package
-          "$AAPT" dump badging /tmp/prior.apk > /tmp/old-package
           python3 - <<'PY'
           import json,re,tarfile,pathlib,zipfile
           v=json.load(open("release/version.json"))
@@ -97,13 +117,9 @@ jobs:
           set -euo pipefail
           install -m 0644 google3dac937d165ad6b0.html _site/google3dac937d165ad6b0.html
           cmp google3dac937d165ad6b0.html _site/google3dac937d165ad6b0.html
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Test and install browser migration helper
+      - name: Install the previously tested browser migration helper
         run: |
           set -euo pipefail
-          node --test tools/web-migration.test.cjs
           mkdir -p _site/migration
           install -m 0644 migration/index.html migration/transfer.js _site/migration/
       - name: Verify final website distribution

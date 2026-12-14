@@ -32,21 +32,37 @@ jobs:
           assert {p for p in files if p.startswith("tools/")}=={"tools/render_production_release_notes.py","tools/verify_distribution_assets.py","tools/web-migration.test.cjs"}, "Legacy private build tools must not be published"
           PY
 
-      - name: Test distribution archive security guard
-        run: python3 tools/verify_distribution_assets.py --self-test migration
-
-      - name: Test approved browser migration helper
-        run: node --test tools/web-migration.test.cjs
-
-      - name: Verify current production release against the new guard
-        if: github.event_name == 'push'
+      - name: Verify archive guard, migration, relay and current distribution concurrently
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release download latest --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/current" --pattern mrt-tracker.apk --pattern web-rc11.tar.gz --pattern checksums.sha256 --pattern version.json --pattern source-commit
-          (cd "$RUNNER_TEMP/current" && sha256sum --check --strict checksums.sha256)
-          python3 tools/verify_distribution_assets.py "$RUNNER_TEMP/current/mrt-tracker.apk" "$RUNNER_TEMP/current/web-rc11.tar.gz"
-
-      - name: Test data relay security and compatibility
-        run: node --experimental-default-type=module worker/test/mock-test.mjs
+          # Keep independent failures visible; every required check must pass.
+          pids=()
+          logs=()
+          run_check() {
+            local name="$1"
+            shift
+            local log="$RUNNER_TEMP/distribution-$name.log"
+            "$@" > "$log" 2>&1 &
+            pids+=("$!")
+            logs+=("$log")
+          }
+          verify_release() {
+            set -euo pipefail
+            gh release download latest --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/current" --pattern mrt-tracker.apk --pattern web-rc11.tar.gz --pattern checksums.sha256 --pattern version.json --pattern source-commit || return 1
+            (cd "$RUNNER_TEMP/current" && sha256sum --check --strict checksums.sha256) || return 1
+            python3 tools/verify_distribution_assets.py "$RUNNER_TEMP/current/mrt-tracker.apk" "$RUNNER_TEMP/current/web-rc11.tar.gz"
+          }
+          run_check archive python3 tools/verify_distribution_assets.py --self-test migration
+          run_check migration node --test tools/web-migration.test.cjs
+          run_check relay node --experimental-default-type=module worker/test/mock-test.mjs
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            run_check release verify_release
+          fi
+          result=0
+          for n in "${!pids[@]}"; do
+            if ! wait "${pids[$n]}"; then result=1; fi
+            cat "${logs[$n]}"
+          done
+          exit "$result"
