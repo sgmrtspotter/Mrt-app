@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "source_run": "49205302026",
-  "source_sha": "24615d4dc005275943b4be8d73b86817299c2962",
+  "source_run": "49206197520",
+  "source_sha": "2c41ec9356223ca6fb77871ad132d035e09ba8d1",
   "release_notes": "Android reliability update: automatic recovery after WebView renderer crashes or Android memory reclamation, bounded retries to prevent recovery loops, and safer callbacks during renderer teardown. Existing public interface, saved sightings, settings, package identity and signing remain unchanged. No private Dev diagnostics, experimental screens or HTML importer enabled."
 }
