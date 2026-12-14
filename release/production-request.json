@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "source_run": "48527815567",
-  "source_sha": "0292920a68be20d75f063dc74edd8732e2b79537",
-  "release_notes": "Major MRT Spotter update: redesigned Home and Settings, expandable map tools and fullscreen, improved timetable-based train movement and arrival/departure validation, crowd feed recovery, community spotting and fleet tools, Rail History through the 2040s with future network atlas, On this day on Home, updated nine-step Quick Guide, responsive layouts and station/train drawer fixes. Existing sightings and settings retained; Android and web share the approved interface."
+  "source_run": "49205302026",
+  "source_sha": "24615d4dc005275943b4be8d73b86817299c2962",
+  "release_notes": "Android reliability update: automatic recovery after WebView renderer crashes or Android memory reclamation, bounded retries to prevent recovery loops, and safer callbacks during renderer teardown. Existing public interface, saved sightings, settings, package identity and signing remain unchanged. No private Dev diagnostics, experimental screens or HTML importer enabled."
 }
