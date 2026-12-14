@@ -50,9 +50,29 @@ jobs:
           }
           verify_release() {
             set -euo pipefail
-            gh release download latest --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/current" --pattern mrt-tracker.apk --pattern web-rc11.tar.gz --pattern checksums.sha256 --pattern version.json --pattern source-commit || return 1
-            (cd "$RUNNER_TEMP/current" && sha256sum --check --strict checksums.sha256) || return 1
-            python3 tools/verify_distribution_assets.py "$RUNNER_TEMP/current/mrt-tracker.apk" "$RUNNER_TEMP/current/web-rc11.tar.gz"
+            # A promotion replaces release assets individually. A concurrent
+            # reader can observe a partial or mixed release; never pass that.
+            # Retry in fresh directories, and require all five verified files.
+            local dir
+            for attempt in 1 2 3 4; do
+              dir=$(mktemp -d "$RUNNER_TEMP/current.XXXXXX") || return 1
+              if gh release download latest --repo "$GITHUB_REPOSITORY" --dir "$dir" --pattern mrt-tracker.apk --pattern web-rc11.tar.gz --pattern checksums.sha256 --pattern version.json --pattern source-commit &&
+                (cd "$dir" && test -s mrt-tracker.apk && test -s web-rc11.tar.gz && test -s checksums.sha256 && test -s version.json && test -s source-commit &&
+                  python3 -c 'from pathlib import Path; rows=Path("checksums.sha256").read_text().splitlines(); names=[r.split(maxsplit=1)[1].lstrip("*") for r in rows]; assert sorted(names)==sorted(["mrt-tracker.apk","web-rc11.tar.gz","version.json","source-commit"])' &&
+                  sha256sum --check --strict checksums.sha256); then
+                # Security findings are not transient. Do not retry or suppress them.
+                python3 tools/verify_distribution_assets.py "$dir/mrt-tracker.apk" "$dir/web-rc11.tar.gz" || return 1
+                rm -rf "$dir"
+                return 0
+              fi
+              rm -rf "$dir"
+              if [ "$attempt" -lt 4 ]; then
+                echo "::warning::Release snapshot incomplete or inconsistent; retrying verification ($attempt/4)"
+                sleep "$((attempt * 3))"
+              fi
+            done
+            echo "::error::Unable to verify a complete consistent public release"
+            return 1
           }
           run_check archive python3 tools/verify_distribution_assets.py --self-test migration
           run_check migration node --test tools/web-migration.test.cjs
