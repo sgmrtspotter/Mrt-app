@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "source_run": "50192253142",
-  "source_sha": "fe8d24a36206223d7a1c4800feaa2d173e616dbe",
+  "source_run": "50194283254",
+  "source_sha": "e2d5064d3dc395aaa39bfa636fe22b10a55319a6",
   "release_notes": "Community sightings hotfix: prevent one physical trainset from appearing on multiple active TRNs, including the shared NSL/EWL fleet. Newer observations supersede earlier assignments; near-simultaneous disagreements are marked unresolved. Original reports remain in History. Existing public features, saved sightings, settings, package identity and signing are preserved. No experimental graphics changes."
 }
